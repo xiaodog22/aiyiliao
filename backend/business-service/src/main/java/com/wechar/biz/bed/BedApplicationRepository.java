@@ -98,8 +98,13 @@ public class BedApplicationRepository {
         return jdbc.query(SELECT + "WHERE a.id = ?", BedApplicationRepository::map, id).stream().findFirst();
     }
 
-    public Optional<ApplicationRow> findByIdempotencyKey(String key) {
-        return jdbc.query(SELECT + "WHERE a.idempotency_key = ?", BedApplicationRepository::map, key)
+    /**
+     * 幂等回查（V45 起按医生隔离）：幂等键的唯一性是 (doctor_id, idempotency_key)，
+     * 不能只按 key 查——否则 B 医生复用 A 医生的键会命中他人的申请单。
+     */
+    public Optional<ApplicationRow> findByIdempotencyKey(String doctorId, String key) {
+        return jdbc.query(SELECT + "WHERE a.doctor_id = ? AND a.idempotency_key = ?",
+                        BedApplicationRepository::map, doctorId, key)
                 .stream().findFirst();
     }
 

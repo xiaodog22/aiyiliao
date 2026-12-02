@@ -128,7 +128,7 @@ class BedApplicationServiceTest {
 
     @Test
     void submitResolvesPatientRefFromOwnAppointment() {
-        when(applications.findByIdempotencyKey("ik-a")).thenReturn(Optional.empty());
+        when(applications.findByIdempotencyKey("doc-1", "ik-a")).thenReturn(Optional.empty());
         when(appointments.findById("apt-1"))
                 .thenReturn(Optional.of(appt("doc-1", "u-pat", null, "CHECKED_IN")));
         when(applications.findById(anyString())).thenReturn(Optional.of(row("PENDING", null,
@@ -180,7 +180,7 @@ class BedApplicationServiceTest {
     @Test
     void submitReplaysSameKeySamePayload() {
         String digest = Digests.sha256Hex("u-pat|bed-1|w1|胸闷待查|NORMAL");
-        when(applications.findByIdempotencyKey("ik-a"))
+        when(applications.findByIdempotencyKey("doc-1", "ik-a"))
                 .thenReturn(Optional.of(row("PENDING", "bed-1", digest)));
         var out = service.submit("u-doc", "ik-a", req("u-pat", "bed-1", "w1", "胸闷待查", null));
         assertEquals("ba-1", out.id());
@@ -190,7 +190,7 @@ class BedApplicationServiceTest {
 
     @Test
     void submitInsertsPendingApplication() {
-        when(applications.findByIdempotencyKey("ik-a")).thenReturn(Optional.empty());
+        when(applications.findByIdempotencyKey("doc-1", "ik-a")).thenReturn(Optional.empty());
         when(applications.findById(anyString())).thenReturn(Optional.of(row("PENDING", "bed-1",
                 Digests.sha256Hex("u-pat|bed-1|w1|胸闷待查|NORMAL"))));
         var out = service.submit("u-doc", "ik-a", req("u-pat", "bed-1", "w1", "胸闷待查", null));

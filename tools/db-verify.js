@@ -609,12 +609,14 @@ check('MIG-04', '迁移', '磁盘迁移文件与库内记录对齐（列出待�
     const dir = path.join(base, d)
     if (!fs.existsSync(dir)) continue
     for (const f of fs.readdirSync(dir)) {
-      const m = /^V(\d+)__(.+)\.sql$/.exec(f)
-      if (m) files.push({ v: Number(m[1]), name: f, dir: d })
+      // 版本可含下划线（V9003_5 = Flyway 的 9003.5）；归一成点号后再与历史表比对，
+      // 否则会被误报为「库内存在无对应文件的版本」。
+      const m = /^V([0-9][0-9_]*)__(.+)\.sql$/.exec(f)
+      if (m) files.push({ v: m[1].replace(/_/g, '.'), name: f, dir: d })
     }
   }
-  const applied = new Set(q('SELECT version FROM flyway_schema_history WHERE version IS NOT NULL').map((r) => Number(r[0])))
-  const pending = files.filter((f) => !applied.has(f.v)).sort((a, b) => a.v - b.v)
+  const applied = new Set(q('SELECT version FROM flyway_schema_history WHERE version IS NOT NULL').map((r) => String(r[0]).trim()))
+  const pending = files.filter((f) => !applied.has(f.v)).sort((a, b) => parseFloat(a.v) - parseFloat(b.v))
   const ghost = [...applied].filter((v) => !files.some((f) => f.v === v))
   if (pending.length === 0 && ghost.length === 0) {
     pass('MIG-04', '迁移', '文件与库内记录对齐', files.length + ' 个文件全部已应用')
@@ -742,6 +744,99 @@ check('SEC-01', '权限', '应用账号全局权限仅为 USAGE（库权限按�
     return
   }
   pass('SEC-01', '权限', '全局仅 USAGE', flat.join(' ; ').slice(0, 120))
+})
+
+// ---------------------------------------------------------------- 十、结构加固回归（V44~V46）
+
+section('十、结构加固回归（V44~V46）')
+
+check('HARD-01', '结构加固', '全部业务表排序规则统一为 utf8mb4_unicode_ci（排除 flyway 表）', () => {
+  const rows = q("SELECT table_name, table_collation FROM information_schema.tables " +
+    "WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' " +
+    "AND table_name <> 'flyway_schema_history' AND table_collation <> 'utf8mb4_unicode_ci'")
+  if (rows.length) throw new Error('不一致: ' + rows.map((r) => r[0] + '=' + r[1]).join(', '))
+  pass('HARD-01', '结构加固', '排序规则统一', '0 张不一致（0900_ai_ci 混用已消除）')
+})
+
+check('HARD-02', '结构加固', '跨表 JOIN 不再触发 1267（payment_orders × appointments）', () => {
+  const n = Number(scalar('SELECT COUNT(*) FROM payment_orders p JOIN appointments a ON a.id = p.appointment_id'))
+  pass('HARD-02', '结构加固', '跨表 JOIN 可执行', n + ' 行订单可关联，无 Illegal mix of collations')
+})
+
+check('HARD-03', '结构加固', '问诊正文字段为 TEXT（长回答不截断）', () => {
+  const type = scalar("SELECT data_type FROM information_schema.columns WHERE table_schema = DATABASE() " +
+    "AND table_name = 'consultation_messages' AND column_name = 'content'")
+  if (!/text/i.test(type)) throw new Error('content 仍为 ' + type)
+  pass('HARD-03', '结构加固', '问诊正文已扩 TEXT', type)
+})
+
+const REQUIRED_FK_V45 = [
+  ['payment_orders', 'fk_payment_user', 'users'],
+  ['payment_orders', 'fk_payment_appointment', 'appointments'],
+  ['exam_orders', 'fk_exam_user', 'users'],
+  ['exam_orders', 'fk_exam_family', 'family_members'],
+  ['appointments', 'fk_appt_patient', 'patient_index'],
+  ['appointments', 'fk_appt_family', 'family_members'],
+  ['consultation_messages', 'fk_msg_consult_user', 'consultations'],
+  ['bed_applications', 'fk_bed_app_doctor', 'doctors'],
+  ['bed_applications', 'fk_bed_app_department', 'departments'],
+  ['bed_applications', 'fk_bed_app_ward', 'wards']
+]
+
+check('HARD-04', '结构加固', '关键归属外键齐备（订单/预约/消息/床申请）', () => {
+  const rows = q('SELECT table_name, constraint_name, referenced_table_name FROM information_schema.referential_constraints ' +
+    'WHERE constraint_schema = DATABASE()')
+  const map = new Map(rows.map((r) => [r[0] + '.' + r[1], r[2]]))
+  const bad = REQUIRED_FK_V45.filter(([t, c, ref]) => map.get(t + '.' + c) !== ref)
+  if (bad.length) throw new Error('缺失或指向不符: ' + bad.map((b) => b[0] + '.' + b[1]).join(', '))
+  pass('HARD-04', '结构加固', '关键归属外键齐备', REQUIRED_FK_V45.length + ' 个')
+})
+
+const REQUIRED_CHECK_V45 = [
+  ['appointments', 'chk_appointments_status'],
+  ['payment_orders', 'chk_payment_status'],
+  ['exam_orders', 'chk_exam_status'],
+  ['bed_applications', 'chk_bed_app_status'],
+  ['health_records', 'chk_hr_report_status']
+]
+
+check('HARD-05', '结构加固', '关键状态受 CHECK 约束保护', () => {
+  const rows = q("SELECT table_name, constraint_name FROM information_schema.table_constraints " +
+    "WHERE constraint_schema = DATABASE() AND constraint_type = 'CHECK'")
+  const map = new Map(rows.map((r) => [r[0] + '.' + r[1], true]))
+  const bad = REQUIRED_CHECK_V45.filter(([t, c]) => !map.get(t + '.' + c))
+  if (bad.length) throw new Error('缺失: ' + bad.map((b) => b[0] + '.' + b[1]).join(', '))
+  pass('HARD-05', '结构加固', '状态 CHECK 齐备', REQUIRED_CHECK_V45.length + ' 个')
+})
+
+check('HARD-06', '结构加固', '手机号 / 证件号哈希唯一', () => {
+  const rows = q("SELECT table_name, index_name, GROUP_CONCAT(column_name ORDER BY seq_in_index) FROM information_schema.statistics " +
+    "WHERE table_schema = DATABASE() AND non_unique = 0 " +
+    "AND ((table_name = 'users' AND column_name = 'phone_hash') " +
+    "OR (table_name = 'user_extended' AND column_name = 'id_card_hash')) " +
+    "GROUP BY table_name, index_name")
+  const has = (t, col) => rows.some((r) => r[0] === t && r[2] === col)
+  if (!has('users', 'phone_hash') || !has('user_extended', 'id_card_hash')) {
+    throw new Error('缺少唯一键: ' + rows.map((r) => r[0] + '.' + r[1]).join(', '))
+  }
+  pass('HARD-06', '结构加固', '身份哈希唯一', 'users.phone_hash / user_extended.id_card_hash')
+})
+
+check('HARD-07', '结构加固', '过期 OPEN 号源为 0 且收口查询命中新索引', () => {
+  const stale = Number(scalar("SELECT COUNT(*) FROM doctor_slots WHERE status = 'OPEN' AND start_time < UTC_TIMESTAMP()"))
+  if (stale > 0) throw new Error(stale + ' 条过期 OPEN 号源（V46 未生效？）')
+  const rows = q("EXPLAIN SELECT id FROM doctor_slots WHERE status = 'OPEN' AND start_time < UTC_TIMESTAMP()")
+  const key = rows.length ? rows[0][6] : 'NULL'
+  if (key !== 'idx_slots_status_start') throw new Error('未命中 idx_slots_status_start，实际 ' + key)
+  pass('HARD-07', '结构加固', '过期号源已收口', '0 条；EXPLAIN key=idx_slots_status_start')
+})
+
+check('HARD-08', '结构加固', '短信挑战不保留 1 天以上的裸手机号哈希', () => {
+  const old = Number(scalar("SELECT COUNT(*) FROM sms_challenges WHERE phone_hash_legacy IS NOT NULL " +
+    "AND created_at < DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 DAY)"))
+  if (old > 0) throw new Error(old + ' 条超过 1 天仍保留 legacy 裸哈希（V44 未生效？）')
+  const total = Number(scalar('SELECT COUNT(*) FROM sms_challenges'))
+  pass('HARD-08', '结构加固', '裸哈希限期清零', '0 条超期；当前挑战 ' + total + ' 行')
 })
 
 // ---------------------------------------------------------------- 汇总

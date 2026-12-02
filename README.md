@@ -267,7 +267,7 @@ clinic-his 退费（对端退费接口未在 openapi 暴露），页面固定标
 | **前后端契约快照** | `tools/contract-snapshot.js` + `contracts/snapshots/` | **5 端点**结构快照 |
 | 持续集成 | `.github/workflows/ci.yml` | 6 job：安全门禁 / 前端 / Java / clinic-his / 网关 / AI（PR 阻断） |
 | 性能回归门禁 | `tools/perf-gate.js` | 25VU/20s，支持 `--rounds=N` + 配置指纹 |
-| **真库验证（MySQL）** | `tools/db-verify.js` | **37 项**（连接/Schema/约束/原子性/时区/Flyway/索引/权限），报告 `backend/deploy/DB_VERIFY_20261112.md` |
+| **真库验证（MySQL）** | `tools/db-verify.js` | **45 项**（连接/Schema/约束/原子性/时区/Flyway/索引/权限/结构加固 HARD-01~08），报告 `docs/DB_SCHEMA_BASELINE_20261202.md`；历史报告 `backend/deploy/DB_VERIFY_20261112.md` |
 | **站点首页合规回归** | `tools/test-site-index.js` | **16 项**（免责声明原样展示 / 手机号·验证码控件缺失 / 原有结构交互 / 静态服务），报告 `docs/回归测试_站点首页_20261113.md` |
 
 - 分层现状、技术选型取舍（为什么 Pact / MSW 在本项目用不了）与补齐顺序：`docs/测试体系_分层现状与补齐计划_20261101.md`。

@@ -141,7 +141,8 @@ public class BedApplicationService {
                 patientRef, nullToEmpty(bedId), nullToEmpty(wardId), nullToEmpty(reason), priority));
 
         // 幂等：同键同载荷 → 返回已存在的申请；同键异载荷 → 409（与床位分配同一口径）
-        var existing = applicationRepository.findByIdempotencyKey(idempotencyKey);
+        // 键的唯一范围是 (doctor_id, idempotency_key)，回查必须带医生维度（V45）。
+        var existing = applicationRepository.findByIdempotencyKey(doctor.id(), idempotencyKey);
         if (existing.isPresent()) {
             BedApplicationRepository.ApplicationRow row = existing.get();
             if (digest.equals(row.requestDigest())) {
